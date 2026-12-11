@@ -30,11 +30,16 @@ import {
   photoStatus,
   sniff,
   storePhoto,
+  thumbnailName,
   typeOf,
 } from "./photos";
 import { problem } from "./problem";
+import { thumbnails } from "./queue";
 import { rateLimit, redisCounter } from "./rate-limit";
 import { redis } from "./redis";
+
+// how long an upload waits for the queue (Redis) before it answers 503
+const QUEUE_WAIT_MS = 2000;
 
 export const buildingsApi = new Hono<SignedIn>();
 
@@ -145,6 +150,7 @@ buildingsApi.post(
       404: problemJson("No such building"),
       413: problemJson("Over 5 MiB"),
       415: problemJson("Not a JPEG, PNG or WebP"),
+      503: problemJson("Processing is unavailable (Redis is down)"),
     },
     summary: "Upload the building's photo",
     tags: ["buildings"],
@@ -181,19 +187,46 @@ buildingsApi.post(
     if (old) {
       await deletePhoto(old);
     }
+    // the worker strips it and makes the thumbnail; the answer does not wait for that.
+    // Redis down: BullMQ's client waits for it to come back, so the upload waits 2 s at most,
+    // then drops the file (the photo reads "failed", never "processing" for ever) and says so
+    const queued = await Promise.race([
+      thumbnails.add("photo", { photo: name }).then(
+        () => true,
+        () => false
+      ),
+      Bun.sleep(QUEUE_WAIT_MS).then(() => false),
+    ]);
+    if (!queued) {
+      await deletePhoto(name);
+      return problem(
+        c,
+        503,
+        "Photo processing is unavailable right now: upload the photo again in a minute"
+      );
+    }
     return c.json({ photo: name }, 201);
   }
 );
 
-// GET /api/buildings/<id>/photo: the processed photo, with its type; nosniff (secureHeaders)
+// GET /api/buildings/<id>/photo (?size=thumbnail for the small WebP): the processed photo, with its type; nosniff (secureHeaders)
 // keeps the browser from guessing another type. Never the file as it was sent: until the
 // worker has stripped it (step 6), a 404 that says so
 buildingsApi.get(
   "/:id/photo",
   describeRoute({
+    parameters: [
+      {
+        in: "query",
+        name: "size",
+        schema: { enum: ["thumbnail"], type: "string" },
+      },
+    ],
     responses: {
       200: { description: "The photo: image/jpeg, image/png or image/webp" },
-      404: problemJson("No such building, no photo yet, or still processing"),
+      404: problemJson(
+        "No such building, no photo yet, still processing, or failed"
+      ),
     },
     summary: "The building's photo",
     tags: ["buildings"],
@@ -203,15 +236,20 @@ buildingsApi.get(
     if (!name) {
       return problem(c, 404, "No photo yet");
     }
-    const file = photoFile(name);
-    if (!(await file.exists())) {
-      return problem(c, 404, "The photo is still processing", {
-        photoStatus: "processing",
-      });
+    const status = await photoStatus(name);
+    if (status !== "ready") {
+      const detail =
+        status === "failed"
+          ? "The photo could not be processed: upload another"
+          : "The photo is still processing";
+      return problem(c, 404, detail, { photoStatus: status });
     }
+    const served =
+      c.req.query("size") === "thumbnail" ? thumbnailName(name) : name;
+    const file = photoFile(served);
     return c.body(file.stream(), 200, {
       "Cache-Control": "private, max-age=60",
-      "Content-Type": typeOf(name),
+      "Content-Type": typeOf(served),
     });
   }
 );

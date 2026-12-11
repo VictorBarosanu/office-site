@@ -10,20 +10,23 @@
     "dev": "bun --watch src/index.tsx",
     "load": "bun scripts/load.ts",
     "test": "bun test",
-    "typecheck": "bun check"
+    "typecheck": "bun check",
+    "worker": "bun src/worker.ts"
   },
   "dependencies": {
     "@hono/bun": "^1.0.1",
     "@office/shared": "workspace:*",
     "@scalar/hono-api-reference": "0.12.23",
     "better-auth": "^1.7.27",
+    "bullmq": "^6.7.13",
     "drizzle-orm": "0.45.4",
     "eta": "^4.6.0",
     "field-app-contract": "workspace:*",
     "hono": "^4.13.19",
     "hono-openapi": "^1.6.0",
     "nodemailer": "^10.6.1",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/autocannon": "^7.12.7",

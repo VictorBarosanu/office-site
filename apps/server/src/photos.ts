@@ -51,16 +51,28 @@ export async function storePhoto(bytes: Uint8Array, ext: string) {
 // the photo the routes may serve: only ever the processed one, in photos/
 export const photoFile = (name: string) => Bun.file(new URL(name, PHOTOS));
 
-// none: no photo; processing: uploaded, not processed yet; ready: served
+// the worker's small copy beside it: <uuid>.thumb.webp
+const EXTENSION = /\.\w+$/;
+export const thumbnailName = (name: string) =>
+  name.replace(EXTENSION, ".thumb.webp");
+
+// none: no photo; processing: uploaded, not processed yet; ready: served; failed: the
+// worker gave up and deleted the file as sent (thumbnails.ts)
 export async function photoStatus(name: string | null) {
   if (!name) {
     return "none";
   }
-  return (await photoFile(name).exists()) ? "ready" : "processing";
+  if (await photoFile(name).exists()) {
+    return "ready";
+  }
+  return (await Bun.file(new URL(name, INCOMING)).exists())
+    ? "processing"
+    : "failed";
 }
 
 export async function deletePhoto(name: string) {
   const gone = () => undefined;
   await unlink(new URL(name, INCOMING)).catch(gone);
   await unlink(new URL(name, PHOTOS)).catch(gone);
+  await unlink(new URL(thumbnailName(name), PHOTOS)).catch(gone);
 }

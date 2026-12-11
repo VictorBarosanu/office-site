@@ -16,3 +16,4 @@ export const redis = new RedisClient(url, {
 });
 // connect now, not at the first command: without the queue, that command would throw
 redis.connect().catch(() => undefined);
+export const REDIS_URL = url;
