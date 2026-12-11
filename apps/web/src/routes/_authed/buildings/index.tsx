@@ -1,6 +1,6 @@
-// apps/web/src/routes/buildings.tsx — the page at /buildings
+// apps/web/src/routes/_authed/buildings/index.tsx — the page at /buildings (a folder since week 9: /buildings/<id> is its neighbour)
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import {
@@ -10,11 +10,11 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Pager, pageSearch } from "../../Pager";
-import { buildingsQuery } from "../../queries";
+import { Pager, pageSearch } from "../../../Pager";
+import { buildingsQuery } from "../../../queries";
 
 // biome-ignore assist/source/useSortedKeys: the router infers each option from the ones above it
-export const Route = createFileRoute("/_authed/buildings")({
+export const Route = createFileRoute("/_authed/buildings/")({
   validateSearch: pageSearch.extend({ q: z.string().catch("").default("") }),
   // the loader runs again whenever offset or q changes
   loaderDeps: ({ search }) => ({ offset: search.offset, q: search.q }),
@@ -32,7 +32,7 @@ function Buildings() {
   // the same key: the data the loader put in the cache, kept up to date
   const { data: page } = useSuspenseQuery(buildingsQuery(offset, 20, q));
   const buildings = page.items;
-  const navigate = useNavigate({ from: "/buildings" });
+  const navigate = useNavigate({ from: "/buildings/" });
   return (
     <>
       <h1 className="font-semibold text-3xl">Buildings</h1>
@@ -65,9 +65,18 @@ function Buildings() {
       <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {buildings.map((building) => (
           <li key={building.id}>
-            <Card>
+            {/* relative + the link's after:inset-0: the whole card opens the building */}
+            <Card className="relative">
               <CardHeader>
-                <CardTitle>{building.label}</CardTitle>
+                <CardTitle>
+                  <Link
+                    className="after:absolute after:inset-0"
+                    params={{ buildingId: building.id }}
+                    to="/buildings/$buildingId"
+                  >
+                    {building.label}
+                  </Link>
+                </CardTitle>
                 <CardDescription>
                   {building.comment ?? "No comment"}
                 </CardDescription>

@@ -55,6 +55,8 @@ const pageHeaders = secureHeaders({
     frameAncestors: ["'none'"],
     objectSrc: ["'none'"],
   },
+  // the web app (another port, the same site: localhost) shows the API's photos (step 5)
+  crossOriginResourcePolicy: "same-site",
   xFrameOptions: "DENY",
 });
 // the docs page runs Scalar: its script from the pinned CDN release, the page's one inline

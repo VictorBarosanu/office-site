@@ -2,12 +2,16 @@
 import { fieldErrors, NewBuilding, PageQuery } from "@office/shared";
 import { Building } from "field-app-contract/contract";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { describeRoute } from "hono-openapi";
 import {
   createBuilding,
   deleteBuilding,
+  getBuilding,
+  getPhoto,
   listBuildings,
   searchBuildings,
+  setPhoto,
   toMatchQuery,
 } from "./db/buildings";
 import { isForeignKeyError } from "./db/errors";
@@ -19,6 +23,15 @@ import {
   pageParameters,
   problemJson,
 } from "./openapi";
+import {
+  deletePhoto,
+  MAX_PHOTO_BYTES,
+  photoFile,
+  photoStatus,
+  sniff,
+  storePhoto,
+  typeOf,
+} from "./photos";
 import { problem } from "./problem";
 import { rateLimit, redisCounter } from "./rate-limit";
 import { redis } from "./redis";
@@ -89,6 +102,117 @@ buildingsApi.get(
         ? await searchBuildings(match, page.data)
         : { items: [], ...page.data, total: 0 }
     );
+  }
+);
+
+// GET /api/buildings/<id>: one building, and its photo's status: none, processing or ready
+buildingsApi.get(
+  "/:id",
+  describeRoute({
+    responses: {
+      200: json("The building", Building),
+      404: problemJson("No such building"),
+    },
+    summary: "One building",
+    tags: ["buildings"],
+  }),
+  async (c) => {
+    const found = await getBuilding(c.req.param("id"));
+    if (!found) {
+      return problem(c, 404, "No such building");
+    }
+    return c.json({
+      ...found.building,
+      photoStatus: await photoStatus(found.photo),
+    });
+  }
+);
+
+// POST /api/buildings/<id>/photo, multipart/form-data with a "photo" file: an admin's write
+buildingsApi.post(
+  "/:id/photo",
+  requireRole("admin"),
+  // far too big: 413 from the Content-Length, before a byte of the body is read. The body is
+  // the file plus the form around it (boundary, part headers): 64 KiB of room for that, and
+  // the file's own size is checked below
+  bodyLimit({
+    maxSize: MAX_PHOTO_BYTES + 64 * 1024,
+    onError: (c) => problem(c, 413, "The photo is over 5 MiB"),
+  }),
+  describeRoute({
+    responses: {
+      201: { description: "Stored under a new name, to be processed" },
+      404: problemJson("No such building"),
+      413: problemJson("Over 5 MiB"),
+      415: problemJson("Not a JPEG, PNG or WebP"),
+    },
+    summary: "Upload the building's photo",
+    tags: ["buildings"],
+  }),
+  async (c) => {
+    const id = c.req.param("id");
+    const old = await getPhoto(id);
+    if (old === undefined) {
+      return problem(c, 404, "No such building");
+    }
+    const form = await c.req.formData().catch(() => null);
+    const file = form?.get("photo");
+    if (!(file instanceof File)) {
+      return problem(
+        c,
+        400,
+        "Send the photo as multipart/form-data, field photo",
+        {
+          errors: { photo: ["Choose a photo"] },
+        }
+      );
+    }
+    if (file.size > MAX_PHOTO_BYTES) {
+      return problem(c, 413, "The photo is over 5 MiB");
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    // the bytes decide, not file.type: Bun types a File by its name's extension
+    const kind = sniff(bytes);
+    if (!kind) {
+      return problem(c, 415, "The photo must be a JPEG, PNG or WebP");
+    }
+    const name = await storePhoto(bytes, kind.ext);
+    await setPhoto(id, name);
+    if (old) {
+      await deletePhoto(old);
+    }
+    return c.json({ photo: name }, 201);
+  }
+);
+
+// GET /api/buildings/<id>/photo: the processed photo, with its type; nosniff (secureHeaders)
+// keeps the browser from guessing another type. Never the file as it was sent: until the
+// worker has stripped it (step 6), a 404 that says so
+buildingsApi.get(
+  "/:id/photo",
+  describeRoute({
+    responses: {
+      200: { description: "The photo: image/jpeg, image/png or image/webp" },
+      404: problemJson("No such building, no photo yet, or still processing"),
+    },
+    summary: "The building's photo",
+    tags: ["buildings"],
+  }),
+  async (c) => {
+    const name = await getPhoto(c.req.param("id"));
+    if (!name) {
+      return problem(c, 404, "No photo yet");
+    }
+    const file = photoFile(name);
+    if (!(await file.exists())) {
+      return problem(c, 404, "The photo is still processing", {
+        photoStatus: "processing",
+      });
+    }
+    return c.body(file.stream(), 200, {
+      "Cache-Control": "private, max-age=60",
+      "Content-Type": typeOf(name),
+    });
   }
 );
 

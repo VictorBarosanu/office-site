@@ -46,6 +46,8 @@ export const buildings = pgTable(
     ...row,
     label: text().notNull(),
     comment: text(),
+    // the stored file's name under uploads/ (step 5 of week 9), or null: no photo yet
+    photo: text(),
     // Postgres keeps it up to date on every write; 'office' is the migration's own configuration:
     // no English stemming of Romanian, and no accents ("franceza" is "franceză")
     search: tsvector().generatedAlwaysAs(

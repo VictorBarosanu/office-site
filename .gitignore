@@ -40,3 +40,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 
 # Turborepo: its cache and its logs (step 1 of lab 5)
 .turbo
+
+
+# uploaded photos: data, not code (week 9, step 5)
+apps/server/uploads/

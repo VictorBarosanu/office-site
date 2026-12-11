@@ -124,6 +124,7 @@ test("the OpenAPI document describes every API path", async () => {
     "/api/buildings",
     "/api/buildings/search",
     "/api/buildings/{id}",
+    "/api/buildings/{id}/photo",
     "/api/entrances",
     "/api/entrances/{id}",
     "/api/routes",

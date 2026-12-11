@@ -15,6 +15,13 @@
       "when": 1795520849375,
       "tag": "0001_better-auth",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796998793248,
+      "tag": "0002_building-photo",
+      "breakpoints": true
     }
   ]
 }

@@ -25,6 +25,26 @@ export const buildingsQuery = (offset = 0, limit = 10, q = "") =>
     queryKey: ["buildings", { limit, offset, q }],
   });
 
+// one building, and its photo: none, processing (not stripped yet) or ready; ["buildings", id] sits under ["buildings"]
+export const buildingQuery = (id: string) =>
+  queryOptions({
+    queryFn: async () => {
+      const res = await fetch(`${API}/api/buildings/${id}`, {
+        credentials: "include",
+      });
+      if (res.status === 404) {
+        throw notFound();
+      }
+      if (!res.ok) {
+        throw await apiError(res, `GET /api/buildings/${id}`);
+      }
+      return (await res.json()) as Building & {
+        photoStatus: "none" | "processing" | "ready";
+      };
+    },
+    queryKey: ["buildings", id],
+  });
+
 export const entrancesQuery = (offset = 0, limit = 10) =>
   queryOptions({
     queryFn: () =>
