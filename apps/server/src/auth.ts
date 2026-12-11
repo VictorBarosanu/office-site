@@ -7,13 +7,31 @@ import { db } from "./db";
 import { account, session, users, verification } from "./db/schema";
 import { sendMail } from "./mail";
 
-// the web app: the one other origin Better Auth answers, and where its links send people
+// the web app: where Better Auth's links send people
 export const WEB = "http://localhost:5173";
+// every origin whose pages may call the API with the session cookie: one list, read by
+// cors (index.tsx) and by Better Auth (trustedOrigins below); add the production site here
+export const ORIGINS = [WEB];
 
 export const auth = betterAuth({
   account: {
     // a GitHub sign-in joins the user with the same verified email (both sides verified)
     accountLinking: { enabled: true },
+  },
+  advanced: {
+    // the session cookie, said out loud (Better Auth's defaults until now):
+    // httpOnly: no script on the page can read it, so an XSS cannot steal the session;
+    // sameSite lax: another site's form or fetch never carries it, but a link does (the
+    // GitHub callback must carry Better Auth's state cookie back: strict would refuse it);
+    // secure: only over HTTPS, in production (localhost is plain http)
+    defaultCookieAttributes: {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: Bun.env.NODE_ENV === "production",
+    },
+    // Better Auth turns its Origin check off under bun test (NODE_ENV=test): on, so the
+    // tests prove what the app does
+    disableOriginCheck: false,
   },
   // our own tables, under Better Auth's names: its "user" is our users
   database: drizzleAdapter(db, {
@@ -75,7 +93,8 @@ export const auth = betterAuth({
       disableSignUp: true,
     },
   },
-  trustedOrigins: [WEB],
+  // a POST that carries the cookie (or a sign-in) from any other Origin: 403
+  trustedOrigins: ORIGINS,
   user: {
     additionalFields: {
       // the contract's Role; input: false, so nobody can send their own

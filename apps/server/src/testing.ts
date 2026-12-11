@@ -1,4 +1,5 @@
 // apps/server/src/testing.ts — helpers shared by the test files
+import { WEB } from "./auth";
 import { db } from "./db";
 import { users } from "./db/schema";
 import app from "./index";
@@ -10,7 +11,7 @@ export const MARIA = "maria.stan@example.com";
 
 export const postJson = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
-  headers: { "Content-Type": "application/json" },
+  headers: { "Content-Type": "application/json", Origin: WEB },
   method: "POST",
 });
 
@@ -38,5 +39,5 @@ export const as =
   (path: string, init: RequestInit = {}) =>
     app.request(path, {
       ...init,
-      headers: { ...init.headers, Cookie: cookie },
+      headers: { Origin: WEB, ...init.headers, Cookie: cookie },
     });

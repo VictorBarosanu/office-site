@@ -5,9 +5,12 @@ import { serveStatic } from "@hono/bun";
 import { Scalar } from "@scalar/hono-api-reference";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { csrf } from "hono/csrf";
+import { HTTPException } from "hono/http-exception";
 import { logger } from "hono/logger";
+import { secureHeaders } from "hono/secure-headers";
 import { openAPIRouteHandler } from "hono-openapi";
-import { auth } from "./auth";
+import { auth, ORIGINS } from "./auth";
 import { buildingsApi } from "./buildings";
 import { team } from "./data";
 import { entrancesApi } from "./entrances";
@@ -34,7 +37,47 @@ app.use(async (c, next) => {
   c.header("X-Response-Time", `${ms}ms`);
 });
 
-app.use("/api/*", cors({ credentials: true, origin: "http://localhost:5173" }));
+// credentials: the browser sends the session cookie to the API, and lets the page read the answer;
+// origin: only the pages of ORIGINS may (an exact list: never "*", never the request's own Origin)
+app.use("/api/*", cors({ credentials: true, origin: ORIGINS }));
+// CSRF: a write any page can send without asking first (a form, text/plain, multipart: no
+// preflight, and the browser adds the cookie) is refused unless its Origin is in ORIGINS;
+// a JSON write already needs CORS's preflight. With SameSite=Lax, that is the whole defence
+app.use("/api/*", csrf({ origin: ORIGINS }));
+
+// security headers on every answer: Hono's defaults (nosniff, no Referer, …) plus a CSP
+// default-src 'self': scripts, styles, images and fetches only from this server;
+// frame-ancestors 'none' and X-Frame-Options DENY: no other page may put ours in a frame
+const pageHeaders = secureHeaders({
+  contentSecurityPolicy: {
+    baseUri: ["'self'"],
+    defaultSrc: ["'self'"],
+    frameAncestors: ["'none'"],
+    objectSrc: ["'none'"],
+  },
+  xFrameOptions: "DENY",
+});
+// the docs page runs Scalar: its script from the pinned CDN release, the page's one inline
+// script by its hash (it changes only when the Scalar package does), and Scalar's own styles
+const docsHeaders = secureHeaders({
+  contentSecurityPolicy: {
+    baseUri: ["'self'"],
+    defaultSrc: ["'self'"],
+    fontSrc: ["'self'", "https://fonts.scalar.com"],
+    frameAncestors: ["'none'"],
+    imgSrc: ["'self'", "data:"],
+    objectSrc: ["'none'"],
+    scriptSrc: [
+      "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.82.0",
+      "'sha256-y3JuK11w+m3hsGJCoMKPbLbkK8MYD7z2HhfGIOZZPNc='",
+    ],
+    styleSrc: ["'self'", "'unsafe-inline'"],
+  },
+  xFrameOptions: "DENY",
+});
+app.use((c, next) =>
+  c.req.path === "/api/docs" ? docsHeaders(c, next) : pageHeaders(c, next)
+);
 
 app.use("*", serveStatic({ root: "./public" }));
 
@@ -140,6 +183,10 @@ app.notFound((c) =>
 );
 
 app.onError((err, c) => {
+  // csrf's refusal (above) is thrown: a 403, not a 500
+  if (err instanceof HTTPException && err.status === 403) {
+    return problem(c, 403, "This request did not come from one of our pages");
+  }
   console.error(`[${c.get("requestId")}]`, err.message);
   // the client gets the request id, never the error's message
   if (c.req.path.startsWith("/api/")) {
