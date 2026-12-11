@@ -19,8 +19,10 @@ services:
       # run once, when the volume is still empty: creates office_test
       - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/postgres-init.sql:ro
     healthcheck:
-      # --wait waits for this: the server accepts connections
-      test: ["CMD-SHELL", "pg_isready -U office -d office"]
+      # --wait waits for this: the server accepts connections over TCP, as the app connects
+      # (-h 127.0.0.1: on a new volume the image first runs a setup server on its socket
+      # only, then restarts; asking the socket said "ready" too early)
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U office -d office"]
       interval: 2s
       timeout: 3s
       retries: 15
@@ -32,5 +34,20 @@ services:
       - "127.0.0.1:1025:1025" # SMTP: the app sends here
       - "127.0.0.1:8025:8025" # the inbox, in the browser
 
+  # Redis: counters for the rate limits (step 3) and the job queue (step 6)
+  redis:
+    image: redis:8.12.1-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      # Redis writes a snapshot here now and then: the queue's jobs outlive a restart
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
 volumes:
   pgdata:
+  redisdata:

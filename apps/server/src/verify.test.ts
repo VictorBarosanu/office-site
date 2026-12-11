@@ -2,9 +2,8 @@
 import { beforeAll, expect, test } from "bun:test";
 import { migrate } from "../scripts/migrate";
 import { seed } from "../scripts/seed";
-import app from "./index";
 import { sent } from "./mail";
-import { MARIA, PASSWORD, signIn } from "./testing";
+import { MARIA, PASSWORD, request, signIn } from "./testing";
 
 const LINK = /http\S+/;
 
@@ -35,7 +34,7 @@ test("an unverified user is refused, and mailed a link; the link verifies and si
   const link = new URL(linkTo(MARIA));
   expect(link.pathname).toBe("/api/auth/verify-email");
   // opening the link: Better Auth marks the address verified, signs in, redirects
-  const opened = await app.request(link.pathname + link.search);
+  const opened = await request(link.pathname + link.search);
   expect(opened.status).toBe(302);
   expect(opened.headers.get("set-cookie")).toContain(
     "better-auth.session_token="

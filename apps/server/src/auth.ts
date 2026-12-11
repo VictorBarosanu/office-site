@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { account, session, users, verification } from "./db/schema";
 import { sendMail } from "./mail";
+import { redis } from "./redis";
 
 // the web app: where Better Auth's links send people
 export const WEB = "http://localhost:5173";
@@ -81,6 +82,39 @@ export const auth = betterAuth({
       return Promise.resolve();
     },
   },
+  rateLimit: {
+    // sign-in: 5 tries a minute per address (Better Auth's own rule is 3 per 10 s);
+    // every other /api/auth path: Better Auth's default, 100 per 10 s
+    customRules: { "/sign-in/email": { max: 5, window: 60 } },
+    // on everywhere (Better Auth's default: in production only), so we see it work
+    enabled: true,
+    // the counts live in Redis, below: every server process shares them
+    storage: "secondary-storage",
+  },
+  // Better Auth's key-value store: rate limits, and a copy of sessions and of the
+  // verification tokens (verify, invitation, GitHub's state), read before Postgres
+  secondaryStorage: {
+    delete: async (key) => {
+      await redis.del(key);
+    },
+    // Redis down: "not in Redis", so Better Auth reads the session from Postgres instead
+    get: (key) => redis.get(key).catch(() => null),
+    getAndDelete: (key) => redis.send("GETDEL", [key]),
+    // one more hit; the first one starts the window (EXPIRE … NX), as in rate-limit.ts
+    increment: async (key, ttl) => {
+      const [hits] = await Promise.all([
+        redis.incr(key),
+        redis.send("EXPIRE", [key, String(ttl), "NX"]),
+      ]);
+      return hits;
+    },
+    set: async (key, value, ttl) => {
+      await (ttl ? redis.set(key, value, "EX", ttl) : redis.set(key, value));
+    },
+  },
+  // with a secondary storage, Better Auth would keep sessions and tokens only in Redis:
+  // keep writing them to Postgres too, as in week 8 (Redis is a copy, read first)
+  session: { storeSessionInDatabase: true },
   socialProviders: {
     // your own OAuth app on GitHub; its callback: BETTER_AUTH_URL/api/auth/callback/github
     github: {
@@ -101,4 +135,5 @@ export const auth = betterAuth({
       role: { input: false, type: ["admin", "field"] },
     },
   },
+  verification: { storeInDatabase: true },
 });

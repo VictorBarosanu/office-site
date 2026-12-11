@@ -20,6 +20,8 @@ import {
   problemJson,
 } from "./openapi";
 import { problem } from "./problem";
+import { rateLimit, redisCounter } from "./rate-limit";
+import { redis } from "./redis";
 
 export const buildingsApi = new Hono<SignedIn>();
 
@@ -50,8 +52,10 @@ buildingsApi.get(
 );
 
 // GET /api/buildings/search?q=lipscani: the best matches first, a page at a time
+// a full-text query per keystroke: at most 60 a minute per user, counted in Redis
 buildingsApi.get(
   "/search",
+  rateLimit("search", { counter: redisCounter(redis), max: 60, window: 60 }),
   describeRoute({
     parameters: [
       { in: "query", name: "q", required: true, schema: { type: "string" } },
@@ -60,6 +64,7 @@ buildingsApi.get(
     responses: {
       200: pageJson("One page of matches, the best first", Building),
       400: problemJson("No q, or a bad limit or offset"),
+      429: problemJson("More than 60 searches in a minute: see Retry-After"),
     },
     summary: "Search the buildings' labels and comments",
     tags: ["buildings"],

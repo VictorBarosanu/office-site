@@ -6,7 +6,6 @@ import { seed } from "../scripts/seed";
 import { WEB } from "./auth";
 import { db } from "./db";
 import { account, users } from "./db/schema";
-import app from "./index";
 import {
   ANDREI,
   cookieOf,
@@ -14,6 +13,7 @@ import {
   MARIA,
   PASSWORD,
   postJson,
+  request,
   verifyEveryone,
 } from "./testing";
 
@@ -69,7 +69,7 @@ async function signInWithGitHub(
   githubEmail = email;
   githubId += 1; // another GitHub account each time
   githubVerified = verified;
-  const start = await app.request(
+  const start = await request(
     "/api/auth/sign-in/social",
     postJson({
       callbackURL: `${WEB}/`,
@@ -80,12 +80,9 @@ async function signInWithGitHub(
   );
   const { url } = (await start.json()) as { url: string };
   const state = new URL(url).searchParams.get("state") ?? "";
-  return app.request(
-    `/api/auth/callback/github?code=test-code&state=${state}`,
-    {
-      headers: { Cookie: cookieOf(start) },
-    }
-  );
+  return request(`/api/auth/callback/github?code=test-code&state=${state}`, {
+    headers: { Cookie: cookieOf(start) },
+  });
 }
 
 // refused: back to the sign-in page with Better Auth's reason, and no session
@@ -125,7 +122,7 @@ test("a GitHub email that matches a verified user signs that user in, and links 
   const res = await signInWithGitHub(ANDREI);
   expect(res.status).toBe(302);
   expect(res.headers.get("location")).toBe(`${WEB}/`);
-  const me = await app.request("/api/auth/get-session", {
+  const me = await request("/api/auth/get-session", {
     headers: { Cookie: cookieOf(res) },
   });
   expect(((await me.json()) as { user: { email: string } }).user.email).toBe(

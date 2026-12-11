@@ -4,6 +4,7 @@ import type { Page } from "@office/shared";
 import { migrate } from "../scripts/migrate";
 import { seed } from "../scripts/seed";
 import app from "./index";
+import { redis } from "./redis";
 import {
   as,
   cookieOf,
@@ -33,6 +34,8 @@ beforeAll(async () => {
   await migrate();
   await seed(PASSWORD);
   await verifyEveryone();
+  // the search allows 60 a minute per user (step 3): an earlier run's counts start over
+  await Promise.all((await redis.keys("limit:*")).map((key) => redis.del(key)));
   api = as(cookieOf(await signIn(IRINA)));
 });
 

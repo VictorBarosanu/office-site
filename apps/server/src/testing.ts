@@ -21,9 +21,25 @@ export async function verifyEveryone() {
   await db.update(users).set({ emailVerified: true });
 }
 
+// a made-up client address: Better Auth counts sign-ins per address (step 3), 5 a minute
+export const anAddress = () =>
+  `10.${[1, 2, 3].map(() => Math.floor(Math.random() * 256)).join(".")}`;
+
+// app.request with the one thing Bun.serve gives the app and app.request does not: the
+// server, which tells the client's address (index.tsx reads it). A new address each time
+// unless the test names one
+export const request = (
+  path: string,
+  init: RequestInit = {},
+  address = anAddress()
+) =>
+  app.request(path, init, {
+    server: { requestIP: () => ({ address, family: "IPv4", port: 40_000 }) },
+  });
+
 // Better Auth's sign-in: POST /api/auth/sign-in/email
-export const signIn = (email: string, password = PASSWORD) =>
-  app.request("/api/auth/sign-in/email", postJson({ email, password }));
+export const signIn = (email: string, password = PASSWORD, address?: string) =>
+  request("/api/auth/sign-in/email", postJson({ email, password }), address);
 
 // the "name=value" parts of every Set-Cookie, which Cookie carries back
 export const cookieOf = (res: Response) =>
@@ -34,10 +50,11 @@ export const cookieOf = (res: Response) =>
     .join("; ");
 
 // app.request() with one user's cookie on every call
+// app.request() with one user's cookie on every call
 export const as =
   (cookie: string) =>
   (path: string, init: RequestInit = {}) =>
-    app.request(path, {
+    request(path, {
       ...init,
       headers: { Origin: WEB, ...init.headers, Cookie: cookie },
     });
