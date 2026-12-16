@@ -39,7 +39,9 @@ const work = (name: string, attemptsMade = 0) =>
   } as Job<ThumbnailJob>);
 
 // subscribers to photo-done on the whole Redis server: a `bun run dev` beside the tests has
-// its own. Counted before this file's first wait
+// its own, and so does a test file that ran before this one in this process (the one shared
+// subscriber carries photo-done and the chat's channel). Counted after this process's subscriber
+// exists, so the count does not depend on the order the files run in
 const subscribers = async () =>
   ((await redis.send("PUBSUB", ["NUMSUB", PHOTO_DONE])) as [string, number])[1];
 let subscribersBefore: number;
@@ -66,6 +68,7 @@ beforeAll(async () => {
   await seed(PASSWORD);
   await verifyEveryone();
   andrei = as(cookieOf(await signIn(ANDREI)));
+  await subscribed();
   subscribersBefore = await subscribers();
 });
 
@@ -158,9 +161,8 @@ test("long polling: a photo that is not processing answers at once, and one conn
   expect(await res.json()).toEqual({ photoStatus: "ready" });
   expect(performance.now() - started).toBeLessThan(500);
   expect(waiters()).toBe(0);
-  // every wait in this file shared one subscriber connection: one more than before them
-  await subscribed();
-  expect(await subscribers()).toBe(subscribersBefore + 1);
+  // every wait in this file shared this process's one subscriber connection: no new one
+  expect(await subscribers()).toBe(subscribersBefore);
 });
 
 // the events of an SSE response, as the browser's EventSource reads them: blocks ended by a blank line

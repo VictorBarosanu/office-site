@@ -4,7 +4,9 @@ import type { ChatOut, Message } from "@office/shared";
 import { migrate } from "../scripts/migrate";
 import { seed } from "../scripts/seed";
 import { WEB } from "./auth";
+import { broadcast, CHANNEL } from "./fanout";
 import served from "./index";
+import { redis } from "./redis";
 import {
   ANDREI,
   as,
@@ -45,10 +47,15 @@ beforeAll(async () => {
 afterAll(() => server.stop(true));
 
 // a socket as this user, from this page; resolves once open, with everything it receives
-function connect(cookie: string, routeId = ANDREIS_ROUTE, origin = WEB) {
+function connect(
+  cookie: string,
+  routeId = ANDREIS_ROUTE,
+  origin = WEB,
+  port = server.port
+) {
   const received: ChatOut[] = [];
   const ws = new WebSocket(
-    `ws://localhost:${server.port}/api/routes/${routeId}/chat`,
+    `ws://localhost:${port}/api/routes/${routeId}/chat`,
     { headers: { Cookie: cookie, Origin: origin } }
   );
   ws.onmessage = (event) => received.push(JSON.parse(String(event.data)));
@@ -248,4 +255,148 @@ test("a worker who was away fetches what he missed since his last message id, an
   expect(only(worker.received, "message")).toEqual([]);
   office.ws.close();
   worker.ws.close();
+});
+
+// step 7: a second instance, as PORT=3001 would start it; one room across both, through Redis
+test("two instances, one room: a message reaches both, once each, and both see who is online", async () => {
+  const second = Bun.serve({ ...served, port: 0 });
+  try {
+    await settle();
+    const office = await connect(irina);
+    const worker = await connect(andrei, ANDREIS_ROUTE, WEB, second.port);
+    await settle();
+    const both = ["Andrei Ionescu", "Irina Matei"];
+    expect(names(only(office.received, "online").at(-1))).toEqual(both);
+    expect(names(only(worker.received, "online").at(-1))).toEqual(both);
+    office.ws.send(
+      JSON.stringify({ body: "Across instances", type: "message" })
+    );
+    worker.ws.send(JSON.stringify({ type: "typing" }));
+    await settle();
+    for (const { received } of [office, worker]) {
+      expect(only(received, "message").map((m) => m.message.body)).toEqual([
+        "Across instances",
+      ]);
+    }
+    expect(only(office.received, "typing")).toHaveLength(1);
+    office.ws.close();
+    worker.ws.close();
+    await settle();
+  } finally {
+    second.stop(true);
+  }
+});
+
+test("a message on the fan-out channel that is not a room's news is dropped: the chat still works", async () => {
+  const office = await connect(irina);
+  const worker = await connect(andrei);
+  await redis.publish(CHANNEL, "hello"); // what redis-cli PUBLISH chat:1 hello sends
+  worker.ws.send(JSON.stringify({ body: "Still here", type: "message" }));
+  await until(() => only(office.received, "message").length === 1);
+  expect(only(office.received, "message")[0]?.message.body).toBe("Still here");
+  office.ws.close();
+  worker.ws.close();
+});
+
+// a port nobody listens on: Bun picks one, and gives it back
+function freePort() {
+  const probe = Bun.serve({ fetch: () => new Response(), port: 0 });
+  const { port } = probe;
+  probe.stop(true);
+  if (!port) {
+    throw new Error("Bun gave no port");
+  }
+  return port;
+}
+
+async function listening(port: number, deadline = Date.now() + 10_000) {
+  try {
+    await fetch(`http://localhost:${port}/`);
+  } catch (error) {
+    if (Date.now() > deadline) {
+      throw error;
+    }
+    await Bun.sleep(50);
+    await listening(port, deadline);
+  }
+}
+
+// the app as bun run dev starts it, a process of its own on its own port, with the tests'
+// environment; this bun, not "bun": on Windows that is a .cmd shim, and killing the shim leaves
+// the real process on the port
+async function start(port: number) {
+  const instance = Bun.spawn([process.execPath, "src/index.tsx"], {
+    cwd: `${import.meta.dir}/..`,
+    env: { ...Bun.env, PORT: String(port) },
+    stderr: "ignore",
+    stdout: "ignore",
+  });
+  await listening(port);
+  return instance;
+}
+
+// an instance's port is new each run: its online fields go with it
+async function forgetInstance(port: number) {
+  const key = `online:${ANDREIS_ROUTE}`;
+  const [first, ...rest] = (await redis.hkeys(key)).filter((field) =>
+    field.startsWith(`${port}|`)
+  );
+  if (first) {
+    await redis.hdel(key, first, ...rest);
+  }
+}
+
+test("an instance restarted forgets who was on it: nobody stays online for good", async () => {
+  const port = freePort();
+  let instance = await start(port);
+  try {
+    const worker = await connect(andrei, ANDREIS_ROUTE, WEB, port);
+    await until(() => only(worker.received, "online").length > 0);
+    // what bun --watch's restart and Ctrl+C do to the sockets' onClose: it never runs
+    instance.kill("SIGKILL");
+    await instance.exited;
+    instance = await start(port);
+    const office = await connect(irina, ANDREIS_ROUTE, WEB, port);
+    await until(() => only(office.received, "online").length > 0);
+    expect(names(only(office.received, "online").at(-1))).toEqual([
+      "Irina Matei",
+    ]);
+    office.ws.close();
+  } finally {
+    instance.kill();
+    await instance.exited;
+    await forgetInstance(port);
+  }
+});
+
+// a new instance (a bun --watch restart, a second one started) used to subscribe at its first
+// join, so a message sent the moment that socket opened reached nobody there
+test("a socket on a just-started instance hears a message sent the moment it opens, once", async () => {
+  const port = freePort();
+  const office = await connect(irina);
+  const instance = await start(port);
+  try {
+    const worker = await connect(andrei, ANDREIS_ROUTE, WEB, port);
+    const body = `The moment it opened, ${port}`;
+    // sent through the first instance's fan-out, as chat.ts sends a saved message; sent through
+    // a socket, the INSERT before it gave the new instance time to subscribe, and it passed
+    // without the fix
+    await broadcast(
+      `route:${ANDREIS_ROUTE}`,
+      JSON.stringify({ message: { body, id: 0 }, type: "message" })
+    );
+    await until(() => only(office.received, "message").length > 0);
+    await settle(); // time for a copy that went astray, or a second one
+    for (const { received } of [office, worker]) {
+      expect(only(received, "message").map((m) => m.message.body)).toEqual([
+        body,
+      ]);
+    }
+    office.ws.close();
+    worker.ws.close();
+  } finally {
+    instance.kill();
+    await instance.exited;
+    await forgetInstance(port);
+  }
 });

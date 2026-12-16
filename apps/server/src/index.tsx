@@ -15,6 +15,7 @@ import { buildingsApi } from "./buildings";
 import { team } from "./data";
 import { entrancesApi } from "./entrances";
 import { etaPages } from "./eta-pages";
+import { subscribed } from "./photo-news";
 import { problem } from "./problem";
 import { routesApi } from "./routes";
 import { stringPages } from "./string-pages";
@@ -257,6 +258,16 @@ app.get(
     cdn: "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.82.0",
     url: "/api/openapi.json",
   })
+);
+
+// subscribed from the start, not at the first join: a message published before this instance
+// subscribes reaches nobody here. Not awaited, so Redis away at boot leaves the API up; the
+// subscriber resets on failure, and the next wait or join tries again
+subscribed().catch((error) =>
+  console.error(
+    "pub/sub: not subscribed at startup; the first join tries again:",
+    error
+  )
 );
 
 // Bun serves the default export: fetch answers HTTP, websocket runs the sockets it upgrades

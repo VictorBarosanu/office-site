@@ -4,6 +4,7 @@
   "type": "module",
   "module": "src/index.tsx",
   "scripts": {
+    "chat-demo": "bun scripts/chat-demo.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "bun scripts/migrate.ts",
     "db:seed": "bun scripts/seed.ts",

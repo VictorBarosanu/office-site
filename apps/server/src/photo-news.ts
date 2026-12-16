@@ -15,24 +15,58 @@ const waiting = new Map<string, Set<() => void>>();
 export const waiters = () =>
   [...waiting.values()].reduce((sum, wakes) => sum + wakes.size, 0);
 
-// one subscriber connection for the whole process, opened at the first wait: a subscribed
-// connection can run nothing else, and one per waiting request would be a connection each.
-// Its messages are handed out here, in memory
+// the channels this process listens to, and what each does with a message: photo-done wakes
+// the waiting requests; the chat's fan-out (step 7, fanout.ts) adds its own channel at import
+const listeners = new Map<string, (message: string) => void>([
+  [
+    PHOTO_DONE,
+    (name) => {
+      for (const wake of waiting.get(name) ?? []) {
+        wake();
+      }
+    },
+  ],
+]);
+export const listen = (channel: string, onMessage: (message: string) => void) =>
+  listeners.set(channel, onMessage);
+
+// one subscriber connection for the whole process, all channels, opened when the API starts
+// (index.tsx) or at the first wait or broadcast, never at import (the worker imports this file
+// to announce): a subscribed connection can run nothing else, and one per waiting request
+// would be a connection each. Its messages are handed out here, in memory. It keeps
+// reconnecting while Redis is away; but
+// a reconnected client does not always subscribe again (measured: Redis away 60 s, then no
+// message reached it), so a subscriber that loses Redis is closed and a new one subscribes,
+// which waits for Redis to come back
 let subscriber: Promise<unknown> | undefined;
 export function subscribed() {
   if (!subscriber) {
     const client = new RedisClient(REDIS_URL, { maxRetries: 1_000_000 });
-    subscriber = client
-      .subscribe(PHOTO_DONE, (name) => {
-        for (const wake of waiting.get(name) ?? []) {
-          wake();
-        }
-      })
-      .catch((error) => {
-        client.close(); // or it keeps reconnecting, one more client per failed try
-        subscriber = undefined; // the next wait tries again
-        throw error;
-      });
+    let connects = 0;
+    const renew = () => {
+      client.onclose = null;
+      client.onconnect = null;
+      client.close();
+      subscriber = undefined;
+      console.error("pub/sub: the subscriber lost Redis; subscribing again");
+      setTimeout(() => subscribed().catch(() => undefined), 1000);
+    };
+    client.onconnect = () => {
+      connects += 1;
+      if (connects > 1) {
+        renew(); // back after an outage: the subscriptions may not be
+      }
+    };
+    client.onclose = renew;
+    subscriber = Promise.all(
+      [...listeners].map(([channel, onMessage]) =>
+        client.subscribe(channel, onMessage)
+      )
+    ).catch((error) => {
+      client.close(); // or it keeps reconnecting, one more client per failed try
+      subscriber = undefined; // the next wait tries again
+      throw error;
+    });
   }
   return subscriber;
 }
