@@ -61,6 +61,12 @@ function connect(cookie: string, routeId = ANDREIS_ROUTE, origin = WEB) {
 }
 
 const settle = () => Bun.sleep(150);
+// what a socket received, of one kind: the room also says who is online (step 6)
+const only = <T extends ChatOut["type"]>(received: ChatOut[], type: T) =>
+  received.filter((out) => out.type === type) as Extract<
+    ChatOut,
+    { type: T }
+  >[];
 
 test("the upgrade is refused before it happens: signed out 401, another site's page 403, a stranger to the route 404", async () => {
   const chat = `/api/routes/${ANDREIS_ROUTE}/chat`;
@@ -85,15 +91,14 @@ test("a message is saved, then sent to everyone in the route's room once, the se
   );
   await settle();
   for (const { received } of [office, worker]) {
-    expect(received).toHaveLength(1);
-    expect(received[0]).toMatchObject({
+    expect(only(received, "message")).toHaveLength(1);
+    expect(only(received, "message")[0]).toMatchObject({
       message: { authorName: "Andrei Ionescu", body: "At Bloc 21 now" },
       type: "message",
     });
   }
   // it has its id, and the history has it: the row came first
-  const sent = (received: ChatOut[]) =>
-    (received[0] as { message: Message }).message;
+  const sent = (received: ChatOut[]) => only(received, "message")[0]?.message;
   const history = (await (
     await as(irina)(`/api/routes/${ANDREIS_ROUTE}/messages`)
   ).json()) as Message[];
@@ -107,8 +112,8 @@ test("a room is one route: the office on another route hears nothing", async () 
   const worker = await connect(andrei);
   worker.ws.send(JSON.stringify({ body: "Only for Irina", type: "message" }));
   await settle();
-  expect(elsewhere.received).toEqual([]);
-  expect(worker.received).toHaveLength(1);
+  expect(only(elsewhere.received, "message")).toEqual([]);
+  expect(only(worker.received, "message")).toHaveLength(1);
   elsewhere.ws.close();
   worker.ws.close();
 });
@@ -120,11 +125,12 @@ test("a message that is not one goes back to its sender only, and nothing is sav
   worker.ws.send(JSON.stringify({ body: "   ", type: "message" }));
   worker.ws.send("hello?");
   await settle();
-  expect(worker.received).toEqual([
+  expect(only(worker.received, "error")).toEqual([
     { detail: "Not a message", type: "error" },
     { detail: "Not a message", type: "error" },
   ]);
-  expect(office.received).toEqual([]);
+  expect(only(office.received, "error")).toEqual([]);
+  expect(only(office.received, "message")).toEqual([]);
   const after = await as(irina)(`/api/routes/${ANDREIS_ROUTE}/messages`);
   expect(await after.json()).toEqual(await before.json());
   office.ws.close();
@@ -163,6 +169,56 @@ test("messages sent at once are saved and heard in the order they were sent", as
   worker.ws.close();
 });
 
+// step 6: who is online, who is typing, and what a reconnect fetches
+const names = (out: { users: { name: string }[] } | undefined) =>
+  out?.users.map((u) => u.name).sort();
+
+test("the room says who is online: on each arrival and departure, to everyone; two tabs are one person", async () => {
+  await settle(); // the sockets of the tests above have left
+  const office = await connect(irina);
+  await settle();
+  expect(names(only(office.received, "online").at(-1))).toEqual([
+    "Irina Matei",
+  ]);
+  const worker = await connect(andrei);
+  const secondTab = await connect(andrei);
+  await settle();
+  const both = ["Andrei Ionescu", "Irina Matei"];
+  expect(names(only(office.received, "online").at(-1))).toEqual(both);
+  expect(names(only(worker.received, "online").at(-1))).toEqual(both);
+  secondTab.ws.close();
+  await settle();
+  expect(names(only(office.received, "online").at(-1))).toEqual(both);
+  worker.ws.close();
+  await settle();
+  expect(names(only(office.received, "online").at(-1))).toEqual([
+    "Irina Matei",
+  ]);
+  office.ws.close();
+});
+
+test("typing goes to the room and is never saved", async () => {
+  const office = await connect(irina);
+  const worker = await connect(andrei);
+  const before = await (
+    await as(irina)(`/api/routes/${ANDREIS_ROUTE}/messages`)
+  ).json();
+  worker.ws.send(JSON.stringify({ type: "typing" }));
+  await settle();
+  expect(only(office.received, "typing")).toEqual([
+    {
+      type: "typing",
+      user: expect.objectContaining({ name: "Andrei Ionescu" }),
+    },
+  ]);
+  const after = await (
+    await as(irina)(`/api/routes/${ANDREIS_ROUTE}/messages`)
+  ).json();
+  expect(after).toEqual(before);
+  office.ws.close();
+  worker.ws.close();
+});
+
 test("a frame over 16 KiB closes the socket: the server never reads it", async () => {
   const worker = await connect(andrei);
   const closed = new Promise<number>((resolve) => {
@@ -170,5 +226,26 @@ test("a frame over 16 KiB closes the socket: the server never reads it", async (
   });
   worker.ws.send(JSON.stringify({ body: "x".repeat(20_000), type: "message" }));
   expect([1006, 1009]).toContain(await closed);
-  expect(worker.received).toEqual([]);
+  expect(only(worker.received, "error")).toEqual([]);
+});
+
+test("a worker who was away fetches what he missed since his last message id, and nothing twice", async () => {
+  const office = await connect(irina);
+  let worker = await connect(andrei);
+  office.ws.send(JSON.stringify({ body: "Are you there?", type: "message" }));
+  await settle();
+  const last = only(worker.received, "message").at(-1)?.message.id;
+  worker.ws.close(); // the tunnel, the lift, a laptop lid
+  office.ws.send(JSON.stringify({ body: "Bloc 21 first", type: "message" }));
+  office.ws.send(JSON.stringify({ body: "Then Bloc 7", type: "message" }));
+  await settle();
+  worker = await connect(andrei);
+  // the page's reconnect: the socket first, so nothing new slips between, then the history after its last id
+  const missed = (await (
+    await as(andrei)(`/api/routes/${ANDREIS_ROUTE}/messages?after=${last}`)
+  ).json()) as Message[];
+  expect(missed.map((m) => m.body)).toEqual(["Bloc 21 first", "Then Bloc 7"]);
+  expect(only(worker.received, "message")).toEqual([]);
+  office.ws.close();
+  worker.ws.close();
 });

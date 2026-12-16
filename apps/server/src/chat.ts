@@ -5,6 +5,7 @@ import { getBunServer, upgradeWebSocket } from "@hono/bun";
 import {
   ChatIn,
   type ChatOut,
+  type ChatUser,
   fieldErrors,
   Message,
   MessagesQuery,
@@ -62,6 +63,24 @@ chatApi.get(
 const room = (routeId: string) => `route:${routeId}`;
 const text = (out: ChatOut) => JSON.stringify(out);
 
+// who is online in each room, with how many sockets each has open (two tabs are one person)
+// shortcut: in this process's memory, so a second server instance has its own list (step 7)
+const online = new Map<
+  string,
+  Map<string, { name: string; sockets: number }>
+>();
+function join(routeId: string, user: ChatUser, change: 1 | -1) {
+  const people = online.get(routeId) ?? new Map();
+  const sockets = (people.get(user.id)?.sockets ?? 0) + change;
+  if (sockets > 0) {
+    people.set(user.id, { name: user.name, sockets });
+  } else {
+    people.delete(user.id);
+  }
+  online.set(routeId, people);
+  return [...people].map(([id, { name }]) => ({ id, name }));
+}
+
 // one at a time, in the order they came: Hono's Bun adapter does not await a socket's
 // handlers, so two messages sent at once would be saved at once, and could take their ids
 // out of order. The catch is the last net: an unhandled rejection ends Bun's process
@@ -99,7 +118,18 @@ chatApi.get(
     const routeId = c.req.param("id") ?? "";
     // Bun's server: server.publish sends to every socket in a room, the sender's too
     const server = getBunServer<Server<unknown>>(c);
+    const me = { id: user.id, name: user.name };
+    // the whole list on every change, to everyone: the newcomer learns who is already here
+    const publishOnline = (change: 1 | -1) =>
+      server?.publish(
+        room(routeId),
+        text({ type: "online", users: join(routeId, me, change) })
+      );
     return {
+      // Bun has already taken a closed socket out of its rooms: the others hear who left
+      onClose() {
+        publishOnline(-1);
+      },
       onMessage: inOrder(async (event: MessageEvent, ws: WSContext) => {
         let sent: unknown;
         try {
@@ -110,6 +140,11 @@ chatApi.get(
         const parsed = ChatIn.safeParse(sent);
         if (!parsed.success) {
           ws.send(text({ detail: "Not a message", type: "error" }));
+          return;
+        }
+        // typing is news for a moment, never a row
+        if (parsed.data.type === "typing") {
+          server?.publish(room(routeId), text({ type: "typing", user: me }));
           return;
         }
         // saved first: a message the room sees always has its id, and is in the history.
@@ -127,6 +162,7 @@ chatApi.get(
       }),
       onOpen(_event, ws) {
         ws.raw?.subscribe(room(routeId));
+        publishOnline(1);
       },
     };
   })

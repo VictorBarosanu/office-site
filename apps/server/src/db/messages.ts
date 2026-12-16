@@ -1,12 +1,9 @@
 // apps/server/src/db/messages.ts — a route's chat messages: saved here before anyone is sent one
-import type { Message } from "@office/shared";
+import { HISTORY, type Message } from "@office/shared";
 import { and, asc, desc, eq, gt } from "drizzle-orm";
 import { db } from "../db";
 import { iso } from "./iso";
 import { messages, users } from "./schema";
-
-// one page of history; a client that gets a full page after an id asks again after the last one
-export const HISTORY = 100;
 
 const columns = {
   authorId: messages.authorId,

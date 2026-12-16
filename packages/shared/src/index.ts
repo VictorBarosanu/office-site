@@ -75,17 +75,53 @@ export const MessagesQuery = z.object({
   after: z.coerce.number().int().min(0).max(2_147_483_647).optional(),
 });
 
-// week 10, the chat's socket: what a browser sends, checked as any request body is
-export const ChatIn = z.object({
-  body: z.string().trim().min(1).max(2000),
-  type: z.literal("message"),
-});
+// week 10, the chat's socket: what a browser sends, checked as any request body is:
+// a message, or "I am typing" (step 6), which is never saved
+export const ChatIn = z.discriminatedUnion("type", [
+  z.object({
+    body: z.string().trim().min(1).max(2000),
+    type: z.literal("message"),
+  }),
+  z.object({ type: z.literal("typing") }),
+]);
 export type ChatIn = z.infer<typeof ChatIn>;
 
-// and what the server sends: a saved message (to the whole room), or what was wrong (to the sender)
+// who is in a room: enough to show a name
+export interface ChatUser {
+  id: string;
+  name: string;
+}
+
+// and what the server sends to the room: a saved message, who is typing, who is online now;
+// and to the sender alone, what was wrong
 export type ChatOut =
   | { message: Message; type: "message" }
+  | { type: "typing"; user: ChatUser }
+  | { type: "online"; users: ChatUser[] }
   | { detail: string; type: "error" };
+
+// one page of history: the server answers at most this many at a time
+export const HISTORY = 100;
+
+// two lists of messages as one, by id, oldest first: a fetch and the socket may both bring one
+export const mergeMessages = (a: Message[], b: Message[]) =>
+  [...new Map([...a, ...b].map((m) => [m.id, m])).values()].sort(
+    (x, y) => x.id - y.id
+  );
+
+// everything after an id, asking again while a page comes back full (a long absence is more
+// than one page); without an id, the latest page. get(after) asks the server for one page
+export async function catchUp(
+  get: (after?: number) => Promise<Message[]>,
+  after?: number
+): Promise<Message[]> {
+  const page = await get(after);
+  const last = page.at(-1)?.id;
+  if (after === undefined || last === undefined || page.length < HISTORY) {
+    return page;
+  }
+  return [...page, ...(await catchUp(get, last))];
+}
 
 // an admin adds a user: the contract's fields; no password, the user sets their own
 // from the invitation mail

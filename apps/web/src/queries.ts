@@ -1,5 +1,10 @@
 // apps/web/src/queries.ts — every read from the server: a key for the cache, a function that fetches
-import type { Message, Page } from "@office/shared";
+import {
+  catchUp,
+  type Message,
+  mergeMessages,
+  type Page,
+} from "@office/shared";
 import { queryOptions } from "@tanstack/react-query";
 import { notFound } from "@tanstack/react-router";
 import type {
@@ -156,9 +161,33 @@ export const assignmentQuery = (id: string) =>
     queryKey: ["routes", id],
   });
 
-// week 10: an assignment's chat, oldest first; the socket (step 5) adds to this same cache entry
+// the last id each chat's history is whole up to: the last one a fetch brought, the server
+// having answered everything before it. The socket's messages never move it: one that arrives
+// after a gap (a reconnect still catching up, a fetch that failed) would skip the gap
+const whole = new Map<string, number>();
+
+// week 10: an assignment's chat, oldest first; the socket (step 5) adds to this same cache entry.
+// A refetch (the socket's reconnect, step 6) asks for everything after that id, page by page
 export const messagesQuery = (routeId: string) =>
   queryOptions({
-    queryFn: () => getJson<Message[]>(`/api/routes/${routeId}/messages`),
+    queryFn: async ({ client, queryKey }) => {
+      const cached = client.getQueryData<Message[]>(queryKey) ?? [];
+      const fetched = await catchUp(
+        (after) =>
+          getJson<Message[]>(
+            `/api/routes/${routeId}/messages${after === undefined ? "" : `?after=${after}`}`
+          ),
+        cached.length > 0 ? whole.get(routeId) : undefined
+      );
+      const last = fetched.at(-1)?.id;
+      if (last !== undefined) {
+        whole.set(routeId, last);
+      }
+      // read again: the socket may have added messages while this one was on its way
+      return mergeMessages(
+        client.getQueryData<Message[]>(queryKey) ?? [],
+        fetched
+      );
+    },
     queryKey: ["routes", routeId, "messages"],
   });

@@ -1,12 +1,12 @@
 // apps/server/src/chat.test.ts — a route's chat history: its office and its worker read it, nobody else
 import { beforeAll, expect, test } from "bun:test";
-import type { Message } from "@office/shared";
+import { catchUp, HISTORY, type Message, mergeMessages } from "@office/shared";
 import { eq } from "drizzle-orm";
 import { migrate } from "../scripts/migrate";
 import { seed } from "../scripts/seed";
 import { db } from "./db";
 import { addMessage } from "./db/messages";
-import { users } from "./db/schema";
+import { messages, users } from "./db/schema";
 import {
   ANDREI,
   as,
@@ -33,6 +33,12 @@ const userId = async (email: string) => {
   }
   return user;
 };
+
+// step 6: what the page's reconnect runs (the web's history query), here against the real API
+const page = async (after?: number) =>
+  (await (
+    await andrei(after === undefined ? history : `${history}?after=${after}`)
+  ).json()) as Message[];
 
 beforeAll(async () => {
   await migrate();
@@ -96,4 +102,35 @@ test("another worker's route chat is a 404, the same as a route that is not ther
 
 test("signed out, the history is a 401", async () => {
   expect((await request(history)).status).toBe(401);
+});
+
+test("mergeMessages: the cache and a fetch as one list, oldest first, nothing twice, the gap filled", () => {
+  const [first] = saved;
+  if (!first) {
+    throw new Error("no saved message");
+  }
+  const at = (id: number) => ({ ...first, body: `#${id}`, id });
+  // the cache had 1 and 2, the socket brought 5 after a gap; the catch-up brings 3, 4 and 5
+  const merged = mergeMessages([at(1), at(2), at(5)], [at(3), at(4), at(5)]);
+  expect(merged.map((m) => m.id)).toEqual([1, 2, 3, 4, 5]);
+  expect(mergeMessages([at(2)], [at(1)]).map((m) => m.id)).toEqual([1, 2]);
+});
+
+test("a reconnect after more than a page catches up all of it, in order, nothing twice", async () => {
+  const before = (await page()).at(-1)?.id ?? 0;
+  const office = await userId(IRINA);
+  const missed = await db
+    .insert(messages)
+    .values(
+      Array.from({ length: HISTORY * 2 + 50 }, (_, i) => ({
+        authorId: office.id,
+        body: `Missed ${i + 1}`,
+        routeId: ANDREIS_ROUTE,
+      }))
+    )
+    .returning({ id: messages.id });
+  const read = await catchUp(page, before);
+  expect(read.map((m) => m.id)).toEqual(missed.map((m) => m.id));
+  // no id: the latest page only, as the page's first load
+  expect(await catchUp(page)).toHaveLength(HISTORY);
 });
