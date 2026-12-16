@@ -2,7 +2,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import { migrate } from "../scripts/migrate";
 import { seed } from "../scripts/seed";
-import app from "./index";
+import { app } from "./index";
 import {
   ANDREI,
   as,

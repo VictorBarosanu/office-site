@@ -75,6 +75,18 @@ export const MessagesQuery = z.object({
   after: z.coerce.number().int().min(0).max(2_147_483_647).optional(),
 });
 
+// week 10, the chat's socket: what a browser sends, checked as any request body is
+export const ChatIn = z.object({
+  body: z.string().trim().min(1).max(2000),
+  type: z.literal("message"),
+});
+export type ChatIn = z.infer<typeof ChatIn>;
+
+// and what the server sends: a saved message (to the whole room), or what was wrong (to the sender)
+export type ChatOut =
+  | { message: Message; type: "message" }
+  | { detail: string; type: "error" };
+
 // an admin adds a user: the contract's fields; no password, the user sets their own
 // from the invitation mail
 export const NewUser = User.pick({

@@ -1,7 +1,7 @@
 // src/index.tsx — the office site
 
 import { readdir } from "node:fs/promises";
-import { getConnInfo, serveStatic } from "@hono/bun";
+import { getConnInfo, serveStatic, websocket } from "@hono/bun";
 import { Scalar } from "@scalar/hono-api-reference";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -258,4 +258,13 @@ app.get(
     url: "/api/openapi.json",
   })
 );
-export default app;
+
+// Bun serves the default export: fetch answers HTTP, websocket runs the sockets it upgrades
+// (week 10), each frame at most 16 KiB (Bun's default is 16 MB; a message is 2000 characters).
+// The tests call the Hono app itself, and serve this same object on a port of their own
+const server = {
+  fetch: app.fetch,
+  websocket: { ...websocket, maxPayloadLength: 16 * 1024 },
+};
+export default server;
+export { app };

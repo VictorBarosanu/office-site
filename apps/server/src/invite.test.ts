@@ -6,7 +6,7 @@ import { seed } from "../scripts/seed";
 import { auth } from "./auth";
 import { db } from "./db";
 import { account, users } from "./db/schema";
-import app from "./index";
+import { app } from "./index";
 import { sent } from "./mail";
 import {
   as,

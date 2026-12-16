@@ -3,7 +3,7 @@ import { beforeAll, expect, test } from "bun:test";
 import type { Page } from "@office/shared";
 import { migrate } from "../scripts/migrate";
 import { seed } from "../scripts/seed";
-import app from "./index";
+import { app } from "./index";
 import { redis } from "./redis";
 import {
   as,

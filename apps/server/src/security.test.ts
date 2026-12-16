@@ -3,7 +3,7 @@ import { beforeAll, expect, test } from "bun:test";
 import { migrate } from "../scripts/migrate";
 import { seed } from "../scripts/seed";
 import { WEB } from "./auth";
-import app from "./index";
+import { app } from "./index";
 import { cookieOf, IRINA, PASSWORD, signIn, verifyEveryone } from "./testing";
 
 const EVIL = "http://evil.example";

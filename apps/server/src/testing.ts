@@ -2,7 +2,7 @@
 import { WEB } from "./auth";
 import { db } from "./db";
 import { users } from "./db/schema";
-import app from "./index";
+import { app } from "./index";
 
 export const PASSWORD = "dev-password";
 export const IRINA = "irina.matei@example.com";
