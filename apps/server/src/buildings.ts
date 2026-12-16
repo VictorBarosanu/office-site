@@ -1,5 +1,8 @@
 // apps/server/src/buildings.ts — the buildings API; the SQL lives in src/db/
+
+import { getBunServer } from "@hono/bun";
 import { fieldErrors, NewBuilding, PageQuery } from "@office/shared";
+import type { Server } from "bun";
 import { Building } from "field-app-contract/contract";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -23,6 +26,7 @@ import {
   pageParameters,
   problemJson,
 } from "./openapi";
+import { subscribed, waitForNews } from "./photo-news";
 import {
   deletePhoto,
   MAX_PHOTO_BYTES,
@@ -40,6 +44,10 @@ import { redis } from "./redis";
 
 // how long an upload waits for the queue (Redis) before it answers 503
 const QUEUE_WAIT_MS = 2000;
+
+// how long a waiting status request (?wait=1) holds on: under the 30 s a proxy or a browser
+// may give up after. The tests' .env.test makes it 1 s; unset or empty is 25 s
+const LONG_POLL_MS = Number(Bun.env.LONG_POLL_MS || 25_000);
 
 export const buildingsApi = new Hono<SignedIn>();
 
@@ -209,25 +217,64 @@ buildingsApi.post(
   }
 );
 
-// GET /api/buildings/<id>/photo/status: only the photo's status, a few bytes, for the page to ask often
+// GET /api/buildings/<id>/photo/status: only the photo's status, a few bytes, for the page to ask often.
+// ?wait=1 is long polling: while the photo is processing, the answer waits for the worker's
+// news (Redis pub/sub, photo-news.ts), or a 204 after LONG_POLL_MS: no news, ask again
 buildingsApi.get(
   "/:id/photo/status",
   describeRoute({
+    parameters: [{ in: "query", name: "wait", schema: { type: "string" } }],
     responses: {
       200: {
         description: "{ photoStatus }: none, processing, ready or failed",
       },
+      204: { description: "?wait=1 and still processing: ask again" },
       404: problemJson("No such building"),
     },
     summary: "The building's photo status",
     tags: ["buildings"],
   }),
   async (c) => {
-    const name = await getPhoto(c.req.param("id"));
+    const id = c.req.param("id");
+    const name = await getPhoto(id);
     if (name === undefined) {
       return problem(c, 404, "No such building");
     }
-    return c.json({ photoStatus: await photoStatus(name) });
+    const status = await photoStatus(name);
+    if (!name || status !== "processing" || c.req.query("wait") !== "1") {
+      return c.json({ photoStatus: status });
+    }
+    // Bun closes a connection that sends nothing for 10 s; this one stays quiet longer
+    getBunServer<Server<undefined>>(c)?.timeout(
+      c.req.raw,
+      LONG_POLL_MS / 1000 + 5
+    );
+    // the wait ends with the news, after LONG_POLL_MS, when the client goes away, or below
+    const done = new AbortController();
+    const news = waitForNews(
+      name,
+      AbortSignal.any([
+        c.req.raw.signal,
+        AbortSignal.timeout(LONG_POLL_MS),
+        done.signal,
+      ])
+    );
+    try {
+      await Promise.race([subscribed(), news]);
+      // the worker may have finished between the first look and the subscribe, and its
+      // news is gone: look again, now that no news can be missed
+      if ((await photoStatus(name)) === "processing") {
+        await news;
+      }
+      // the building's photo now, not the one we waited on: another upload may have
+      // replaced it (and the old one "failed"). Still processing: 204, ask again
+      const now = await photoStatus((await getPhoto(id)) ?? null);
+      return now === "processing"
+        ? c.body(null, 204)
+        : c.json({ photoStatus: now });
+    } finally {
+      done.abort(); // whatever ended it: this request waits no more
+    }
   }
 );
 

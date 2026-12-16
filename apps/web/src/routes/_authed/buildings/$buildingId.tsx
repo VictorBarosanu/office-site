@@ -5,13 +5,17 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { API, apiError } from "../../../api";
-import { buildingQuery, photoStatusQuery } from "../../../queries";
+import {
+  buildingQuery,
+  photoStatusQuery,
+  waitForPhoto,
+} from "../../../queries";
 
 // what the page says when there is no photo to show; only "processing" asks again
 const NO_PHOTO = {
@@ -40,15 +44,25 @@ export const Route = createFileRoute("/_authed/buildings/$buildingId")({
 function BuildingPage() {
   const { buildingId } = Route.useParams();
   const { data: building } = useSuspenseQuery(buildingQuery(buildingId));
-  // short polling: while the worker strips the photo, ask its status again every 2 s
   const {
     data: { photoStatus },
     dataUpdatedAt,
-  } = useSuspenseQuery({
-    ...photoStatusQuery(buildingId),
-    refetchInterval: (query) =>
-      query.state.data?.photoStatus === "processing" ? 2000 : false,
-  });
+  } = useSuspenseQuery(photoStatusQuery(buildingId));
+  const queryClient = useQueryClient();
+  // long polling: while the worker strips the photo, one request waits at the server for
+  // its news; the answer goes into the status query. Leaving the page aborts the request
+  useEffect(() => {
+    if (photoStatus !== "processing") {
+      return;
+    }
+    const leave = new AbortController();
+    waitForPhoto(buildingId, leave.signal).then(
+      (status) =>
+        queryClient.setQueryData(photoStatusQuery(buildingId).queryKey, status),
+      () => undefined // left the page (aborted): nothing to do
+    );
+    return () => leave.abort();
+  }, [buildingId, photoStatus, queryClient]);
   const { me } = Route.useRouteContext();
   return (
     <>

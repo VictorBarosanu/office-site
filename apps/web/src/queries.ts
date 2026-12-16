@@ -56,6 +56,35 @@ export const photoStatusQuery = (id: string) =>
     queryKey: ["buildings", id, "photo-status"],
   });
 
+// long polling: ask with ?wait=1, and the server holds the answer until the worker is done
+// with the photo; a 204 is 25 s without news: ask again. Ends when the signal aborts
+export async function waitForPhoto(id: string, signal: AbortSignal) {
+  for (;;) {
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: one request after the other is long polling
+      const res = await fetch(
+        `${API}/api/buildings/${id}/photo/status?wait=1`,
+        {
+          credentials: "include",
+          signal,
+        }
+      );
+      if (res.status === 204) {
+        continue;
+      }
+      if (res.ok) {
+        return (await res.json()) as { photoStatus: PhotoStatus };
+      }
+    } catch (error) {
+      if (signal.aborted) {
+        throw error; // we left the page
+      }
+    }
+    // the API restarting, or an error answer: wait a little, then ask again
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+}
+
 export const entrancesQuery = (offset = 0, limit = 10) =>
   queryOptions({
     queryFn: () =>

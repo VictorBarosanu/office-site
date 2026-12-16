@@ -26,7 +26,7 @@ export const anAddress = () =>
   `10.${[1, 2, 3].map(() => Math.floor(Math.random() * 256)).join(".")}`;
 
 // app.request with the one thing Bun.serve gives the app and app.request does not: the
-// server, which tells the client's address (index.tsx reads it). A new address each time
+// server, which tells the client's address (index.tsx reads it) and keeps a long request open. A new address each time
 // unless the test names one
 export const request = (
   path: string,
@@ -34,7 +34,11 @@ export const request = (
   address = anAddress()
 ) =>
   app.request(path, init, {
-    server: { requestIP: () => ({ address, family: "IPv4", port: 40_000 }) },
+    server: {
+      requestIP: () => ({ address, family: "IPv4", port: 40_000 }),
+      // a long request asks Bun for more time (step 10.2): nothing to do in a test
+      timeout: () => undefined,
+    },
   });
 
 // Better Auth's sign-in: POST /api/auth/sign-in/email

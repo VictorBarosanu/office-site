@@ -2,6 +2,7 @@
 import { mkdir, rename, unlink } from "node:fs/promises";
 import type { Job } from "bullmq";
 import sharp from "sharp";
+import { announce } from "./photo-news";
 import { INCOMING, PHOTOS, thumbnailName } from "./photos";
 import type { ThumbnailJob } from "./queue";
 
@@ -54,7 +55,11 @@ export async function thumbnailJob(job: Job<ThumbnailJob>) {
     // is "failed", not "processing" forever
     if (job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
       await unlink(new URL(job.data.photo, INCOMING)).catch(() => undefined);
+      await announce(job.data.photo).catch(() => undefined);
     }
     throw error;
   }
+  // ready: tell the API, whose waiting requests answer now (step 10.2). A failed publish
+  // fails the job on purpose: BullMQ tries again, processPhoto returns at once, and announces
+  await announce(job.data.photo);
 }
