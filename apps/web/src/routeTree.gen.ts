@@ -16,6 +16,7 @@ import { Route as AuthedIndexRouteImport } from './routes/_authed/index'
 import { Route as AuthedForbiddenRouteImport } from './routes/_authed/forbidden'
 import { Route as AuthedMapRouteImport } from './routes/_authed/map'
 import { Route as AuthedAssignmentsIndexRouteImport } from './routes/_authed/assignments/index'
+import { Route as AuthedAssignmentsAssignmentIdRouteImport } from './routes/_authed/assignments/$assignmentId'
 import { Route as AuthedAssignmentsNewRouteImport } from './routes/_authed/assignments/new'
 import { Route as AuthedBuildingsIndexRouteImport } from './routes/_authed/buildings/index'
 import { Route as AuthedBuildingsBuildingIdRouteImport } from './routes/_authed/buildings/$buildingId'
@@ -56,6 +57,12 @@ const AuthedAssignmentsIndexRoute = AuthedAssignmentsIndexRouteImport.update({
   path: '/assignments/',
   getParentRoute: () => AuthedRoute,
 } as any)
+const AuthedAssignmentsAssignmentIdRoute =
+  AuthedAssignmentsAssignmentIdRouteImport.update({
+    id: '/assignments/$assignmentId',
+    path: '/assignments/$assignmentId',
+    getParentRoute: () => AuthedRoute,
+  } as any)
 const AuthedAssignmentsNewRoute = AuthedAssignmentsNewRouteImport.update({
   id: '/assignments/new',
   path: '/assignments/new',
@@ -90,6 +97,7 @@ export interface FileRoutesByFullPath {
   '/sign-in': typeof SignInRoute
   '/forbidden': typeof AuthedForbiddenRoute
   '/map': typeof AuthedMapRoute
+  '/assignments/$assignmentId': typeof AuthedAssignmentsAssignmentIdRoute
   '/assignments/new': typeof AuthedAssignmentsNewRoute
   '/buildings/$buildingId': typeof AuthedBuildingsBuildingIdRoute
   '/entrances/$entranceId': typeof AuthedEntrancesEntranceIdRoute
@@ -103,6 +111,7 @@ export interface FileRoutesByTo {
   '/forbidden': typeof AuthedForbiddenRoute
   '/map': typeof AuthedMapRoute
   '/': typeof AuthedIndexRoute
+  '/assignments/$assignmentId': typeof AuthedAssignmentsAssignmentIdRoute
   '/assignments/new': typeof AuthedAssignmentsNewRoute
   '/buildings/$buildingId': typeof AuthedBuildingsBuildingIdRoute
   '/entrances/$entranceId': typeof AuthedEntrancesEntranceIdRoute
@@ -118,6 +127,7 @@ export interface FileRoutesById {
   '/_authed/forbidden': typeof AuthedForbiddenRoute
   '/_authed/map': typeof AuthedMapRoute
   '/_authed/': typeof AuthedIndexRoute
+  '/_authed/assignments/$assignmentId': typeof AuthedAssignmentsAssignmentIdRoute
   '/_authed/assignments/new': typeof AuthedAssignmentsNewRoute
   '/_authed/buildings/$buildingId': typeof AuthedBuildingsBuildingIdRoute
   '/_authed/entrances/$entranceId': typeof AuthedEntrancesEntranceIdRoute
@@ -133,6 +143,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/forbidden'
     | '/map'
+    | '/assignments/$assignmentId'
     | '/assignments/new'
     | '/buildings/$buildingId'
     | '/entrances/$entranceId'
@@ -146,6 +157,7 @@ export interface FileRouteTypes {
     | '/forbidden'
     | '/map'
     | '/'
+    | '/assignments/$assignmentId'
     | '/assignments/new'
     | '/buildings/$buildingId'
     | '/entrances/$entranceId'
@@ -160,6 +172,7 @@ export interface FileRouteTypes {
     | '/_authed/forbidden'
     | '/_authed/map'
     | '/_authed/'
+    | '/_authed/assignments/$assignmentId'
     | '/_authed/assignments/new'
     | '/_authed/buildings/$buildingId'
     | '/_authed/entrances/$entranceId'
@@ -225,6 +238,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedAssignmentsIndexRouteImport
       parentRoute: typeof AuthedRoute
     }
+    '/_authed/assignments/$assignmentId': {
+      id: '/_authed/assignments/$assignmentId'
+      path: '/assignments/$assignmentId'
+      fullPath: '/assignments/$assignmentId'
+      preLoaderRoute: typeof AuthedAssignmentsAssignmentIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
     '/_authed/assignments/new': {
       id: '/_authed/assignments/new'
       path: '/assignments/new'
@@ -267,6 +287,7 @@ interface AuthedRouteChildren {
   AuthedForbiddenRoute: typeof AuthedForbiddenRoute
   AuthedMapRoute: typeof AuthedMapRoute
   AuthedIndexRoute: typeof AuthedIndexRoute
+  AuthedAssignmentsAssignmentIdRoute: typeof AuthedAssignmentsAssignmentIdRoute
   AuthedAssignmentsNewRoute: typeof AuthedAssignmentsNewRoute
   AuthedBuildingsBuildingIdRoute: typeof AuthedBuildingsBuildingIdRoute
   AuthedEntrancesEntranceIdRoute: typeof AuthedEntrancesEntranceIdRoute
@@ -279,6 +300,7 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedForbiddenRoute: AuthedForbiddenRoute,
   AuthedMapRoute: AuthedMapRoute,
   AuthedIndexRoute: AuthedIndexRoute,
+  AuthedAssignmentsAssignmentIdRoute: AuthedAssignmentsAssignmentIdRoute,
   AuthedAssignmentsNewRoute: AuthedAssignmentsNewRoute,
   AuthedBuildingsBuildingIdRoute: AuthedBuildingsBuildingIdRoute,
   AuthedEntrancesEntranceIdRoute: AuthedEntrancesEntranceIdRoute,

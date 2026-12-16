@@ -135,6 +135,24 @@ export const routeStops = pgTable("route_stops", {
   status: text().$type<StopStatus>().notNull().default("todo"),
 });
 
+// week 10: a route's chat, between the office and the route's field worker. The id is a
+// number Postgres counts up, so "every message after 41" (a reconnect's catch-up) is one WHERE
+export const messages = pgTable(
+  "messages",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    routeId: text()
+      .notNull()
+      .references(() => routes.id, { onDelete: "cascade" }),
+    authorId: text()
+      .notNull()
+      .references(() => users.id),
+    body: text().notNull(),
+    createdAt: row.createdAt,
+  },
+  (table) => [index("messages_route_idx").on(table.routeId, table.id)]
+);
+
 // Better Auth's account table: a password is a "credential" account, its accountId the
 // user's id; a GitHub sign-in is a "github" account, its accountId GitHub's user id
 export const account = pgTable("account", {

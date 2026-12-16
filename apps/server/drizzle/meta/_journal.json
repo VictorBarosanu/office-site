@@ -22,6 +22,13 @@
       "when": 1796998793248,
       "tag": "0002_building-photo",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797417425521,
+      "tag": "0003_messages",
+      "breakpoints": true
     }
   ]
 }

@@ -57,6 +57,24 @@ export type NewSurvey = z.infer<typeof NewSurvey>;
 export const Survey = NewSurvey.extend({ id: Id });
 export type Survey = z.infer<typeof Survey>;
 
+// week 10: one chat message on a route. The id counts up: "after 41" is everything newer
+export const Message = z.object({
+  authorId: Id,
+  authorName: z.string(),
+  body: z.string(),
+  createdAt: z.string(),
+  id: z.number().int(),
+  routeId: Id,
+});
+export type Message = z.infer<typeof Message>;
+
+// ?after=41: the messages after that id, oldest first (what a reconnect missed);
+// without it, the latest page. At most the id column's largest (Postgres integer), so a bigger
+// number is this 400, not the database's "out of range" 500
+export const MessagesQuery = z.object({
+  after: z.coerce.number().int().min(0).max(2_147_483_647).optional(),
+});
+
 // an admin adds a user: the contract's fields; no password, the user sets their own
 // from the invitation mail
 export const NewUser = User.pick({

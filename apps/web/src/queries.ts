@@ -1,5 +1,5 @@
 // apps/web/src/queries.ts — every read from the server: a key for the cache, a function that fetches
-import type { Page } from "@office/shared";
+import type { Message, Page } from "@office/shared";
 import { queryOptions } from "@tanstack/react-query";
 import { notFound } from "@tanstack/react-router";
 import type {
@@ -137,3 +137,28 @@ export const assignmentsQuery = queryOptions({
   queryFn: () => getJson<(Route & { stops: RouteStop[] })[]>("/api/routes"),
   queryKey: ["routes"],
 });
+
+// one assignment; another worker's is a 404, as a missing one: the page's "No such assignment"
+export const assignmentQuery = (id: string) =>
+  queryOptions({
+    queryFn: async () => {
+      const res = await fetch(`${API}/api/routes/${id}`, {
+        credentials: "include",
+      });
+      if (res.status === 404) {
+        throw notFound();
+      }
+      if (!res.ok) {
+        throw await apiError(res, `GET /api/routes/${id}`);
+      }
+      return (await res.json()) as Route & { stops: RouteStop[] };
+    },
+    queryKey: ["routes", id],
+  });
+
+// week 10: an assignment's chat, oldest first; the socket (step 5) adds to this same cache entry
+export const messagesQuery = (routeId: string) =>
+  queryOptions({
+    queryFn: () => getJson<Message[]>(`/api/routes/${routeId}/messages`),
+    queryKey: ["routes", routeId, "messages"],
+  });

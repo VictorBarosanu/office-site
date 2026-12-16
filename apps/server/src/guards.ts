@@ -29,3 +29,7 @@ export const requireRole = (role: Role) =>
     }
     await next();
   });
+
+// a field worker sees only their own routes: the object check, after the role check
+export const workerOf = (user: User) =>
+  user.role === "field" ? user.id : undefined;

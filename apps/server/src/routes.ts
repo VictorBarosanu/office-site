@@ -1,20 +1,17 @@
 // apps/server/src/routes.ts — the routes API (an admin's assignments); the SQL lives in src/db/
 import { fieldErrors, NewRoute, RouteWithStops } from "@office/shared";
-import type { User } from "field-app-contract/contract";
 import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
+import { chatApi } from "./chat";
 import { isForeignKeyError } from "./db/errors";
 import { createRoute, getRoute, listRoutes } from "./db/routes";
-import { requireRole, requireUser, type SignedIn } from "./guards";
+import { requireRole, requireUser, type SignedIn, workerOf } from "./guards";
 import { json, jsonBody, problemJson } from "./openapi";
 import { problem } from "./problem";
 
 export const routesApi = new Hono<SignedIn>();
 
 routesApi.use(requireUser);
-
-// a field worker sees only their own routes: the object check, after the role check
-const workerOf = (user: User) => (user.role === "field" ? user.id : undefined);
 
 routesApi.get(
   "/",
@@ -80,3 +77,6 @@ routesApi.post(
     }
   }
 );
+
+// week 10: each route's chat, behind the same requireUser
+routesApi.route("/", chatApi);

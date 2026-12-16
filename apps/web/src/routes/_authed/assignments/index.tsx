@@ -49,7 +49,15 @@ function Assignments() {
           {assignments.map((a) => (
             <TableRow key={a.id}>
               <TableCell>{a.date}</TableCell>
-              <TableCell className="whitespace-normal">{a.name}</TableCell>
+              <TableCell className="whitespace-normal">
+                <Link
+                  className="underline"
+                  params={{ assignmentId: a.id }}
+                  to="/assignments/$assignmentId"
+                >
+                  {a.name}
+                </Link>
+              </TableCell>
               <TableCell>
                 {workers.find((w) => w.id === a.workerId)?.name}
               </TableCell>
