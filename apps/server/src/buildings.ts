@@ -6,6 +6,7 @@ import type { Server } from "bun";
 import { Building } from "field-app-contract/contract";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { streamSSE } from "hono/streaming";
 import { describeRoute } from "hono-openapi";
 import {
   createBuilding,
@@ -48,6 +49,14 @@ const QUEUE_WAIT_MS = 2000;
 // how long a waiting status request (?wait=1) holds on: under the 30 s a proxy or a browser
 // may give up after. The tests' .env.test makes it 1 s; unset or empty is 25 s
 const LONG_POLL_MS = Number(Bun.env.LONG_POLL_MS || 25_000);
+
+// a stream says nothing while the photo processes: a comment line this often keeps it from
+// looking dead to a proxy on the way (and to Bun, which closes a quiet connection after 10 s).
+// It is also when the stream looks at the status again, should the worker's news be lost.
+// The tests' .env.test makes it 0.5 s
+const HEARTBEAT_MS = Number(Bun.env.HEARTBEAT_MS || 15_000);
+// how long a new stream waits for the Redis subscription before it sends the status anyway
+const SUBSCRIBE_WAIT_MS = 2000;
 
 export const buildingsApi = new Hono<SignedIn>();
 
@@ -275,6 +284,78 @@ buildingsApi.get(
     } finally {
       done.abort(); // whatever ended it: this request waits no more
     }
+  }
+);
+
+// GET /api/buildings/<id>/photo/events: Server-Sent Events. One response that stays open:
+// the status now, then the status again when it changes, then the end (ready, failed, none);
+// a comment line every 15 s in between. The browser's EventSource reads it
+buildingsApi.get(
+  "/:id/photo/events",
+  describeRoute({
+    responses: {
+      200: { description: "text/event-stream: { photoStatus } events" },
+      404: problemJson("No such building"),
+    },
+    summary: "The building's photo status, as it changes",
+    tags: ["buildings"],
+  }),
+  async (c) => {
+    const id = c.req.param("id");
+    if ((await getPhoto(id)) === undefined) {
+      return problem(c, 404, "No such building");
+    }
+    // no idle timeout for this one: the heartbeat says when it is alive
+    getBunServer<Server<undefined>>(c)?.timeout(c.req.raw, 0);
+    return streamSSE(c, async (stream) => {
+      let count = 0;
+      let last = "";
+      // an event when the building's photo or its status changed since the last one
+      const send = async (photo: string | null, now: string) => {
+        if (`${photo} ${now}` !== last) {
+          last = `${photo} ${now}`;
+          count += 1;
+          await stream.writeSSE({
+            data: JSON.stringify({ photoStatus: now }),
+            id: String(count),
+          });
+        }
+      };
+      const done = new AbortController();
+      stream.onAbort(() => done.abort()); // the browser went away: stop waiting
+      const gone = AbortSignal.any([done.signal, c.req.raw.signal]);
+      try {
+        // subscribe first, then read the status: nothing the worker says in between is lost.
+        // Redis slow or down: the status goes out anyway, and each heartbeat looks again
+        await Promise.race([subscribed(), Bun.sleep(SUBSCRIBE_WAIT_MS)]);
+        while (!gone.aborted) {
+          // the building's photo each time: another upload may have replaced the one we waited on
+          // biome-ignore lint/performance/noAwaitInLoops: one look after the other, a wait between
+          const photo = (await getPhoto(id)) ?? null;
+          // the worker's news for it, or the next heartbeat, whichever comes first
+          const tick = AbortSignal.any([
+            gone,
+            AbortSignal.timeout(HEARTBEAT_MS),
+          ]);
+          const news = photo
+            ? waitForNews(photo, tick)
+            : Promise.resolve(false);
+          // the current state, on connect too: the worker may have finished before the page
+          // asked, and that news was published to nobody
+          const now = await photoStatus(photo);
+          await send(photo, now);
+          if (now !== "processing") {
+            return;
+          }
+          if (!((await news) || gone.aborted)) {
+            await stream.write(": heartbeat\n\n");
+          }
+        }
+      } finally {
+        done.abort();
+      }
+      // returning ends the response; the page closes its EventSource, or it would reconnect
+    });
   }
 );
 

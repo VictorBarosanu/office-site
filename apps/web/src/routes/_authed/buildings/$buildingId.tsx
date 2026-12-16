@@ -13,8 +13,8 @@ import { Input } from "@/components/ui/input";
 import { API, apiError } from "../../../api";
 import {
   buildingQuery,
+  type PhotoStatus,
   photoStatusQuery,
-  waitForPhoto,
 } from "../../../queries";
 
 // what the page says when there is no photo to show; only "processing" asks again
@@ -49,19 +49,34 @@ function BuildingPage() {
     dataUpdatedAt,
   } = useSuspenseQuery(photoStatusQuery(buildingId));
   const queryClient = useQueryClient();
-  // long polling: while the worker strips the photo, one request waits at the server for
-  // its news; the answer goes into the status query. Leaving the page aborts the request
+  // SSE: while the worker strips the photo, one response stays open and the server writes
+  // the status into it, now and when the worker is done. Leaving the page closes it
   useEffect(() => {
     if (photoStatus !== "processing") {
       return;
     }
-    const leave = new AbortController();
-    waitForPhoto(buildingId, leave.signal).then(
-      (status) =>
-        queryClient.setQueryData(photoStatusQuery(buildingId).queryKey, status),
-      () => undefined // left the page (aborted): nothing to do
+    // withCredentials: the session cookie goes to the API on its other port, as fetch's
+    // credentials: "include" (the API's CORS allows this page's origin, with credentials)
+    const events = new EventSource(
+      `${API}/api/buildings/${buildingId}/photo/events`,
+      { withCredentials: true }
     );
-    return () => leave.abort();
+    events.onmessage = (event) => {
+      queryClient.setQueryData(
+        photoStatusQuery(buildingId).queryKey,
+        JSON.parse(event.data) as { photoStatus: PhotoStatus }
+      );
+    };
+    // a 401 (signed out) or a 404 (the building deleted) ends an EventSource for good: ask
+    // for the building again, and the app's error handling takes over
+    events.onerror = () => {
+      if (events.readyState === EventSource.CLOSED) {
+        queryClient.invalidateQueries({ queryKey: ["buildings", buildingId] });
+      }
+    };
+    // the photo's status changed (or we left): this effect ends, and the stream with it;
+    // an EventSource left open would reconnect after the server ends the response
+    return () => events.close();
   }, [buildingId, photoStatus, queryClient]);
   const { me } = Route.useRouteContext();
   return (

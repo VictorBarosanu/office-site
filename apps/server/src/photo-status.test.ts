@@ -1,9 +1,11 @@
 // apps/server/src/photo-status.test.ts — how the page learns that the photo is ready: the status route
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import type { Job } from "bullmq";
 import { migrate } from "../scripts/migrate";
 import { seed } from "../scripts/seed";
 import { setPhoto } from "./db/buildings";
+// biome-ignore lint/performance/noNamespaceImport: spyOn swaps an export through its module object
+import * as photoNews from "./photo-news";
 import { PHOTO_DONE, subscribed, waiters } from "./photo-news";
 import { deletePhoto, storePhoto } from "./photos";
 import type { ThumbnailJob } from "./queue";
@@ -159,4 +161,154 @@ test("long polling: a photo that is not processing answers at once, and one conn
   // every wait in this file shared one subscriber connection: one more than before them
   await subscribed();
   expect(await subscribers()).toBe(subscribersBefore + 1);
+});
+
+// the events of an SSE response, as the browser's EventSource reads them: blocks ended by a blank line
+async function* events(res: Response) {
+  const reader = res.body?.getReader();
+  if (!reader) {
+    return;
+  }
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    for (;;) {
+      const end = text.indexOf("\n\n");
+      if (end >= 0) {
+        // comment lines (the heartbeat) are not events: EventSource skips them too
+        const event = text
+          .slice(0, end)
+          .split("\n")
+          .filter((line) => !line.startsWith(":"))
+          .join("\n");
+        text = text.slice(end + 2);
+        if (event) {
+          yield event;
+        }
+        continue;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: a stream is read one chunk after the other
+      const chunk = await reader.read();
+      if (chunk.done) {
+        return;
+      }
+      text += decoder.decode(chunk.value);
+    }
+  } finally {
+    await reader.cancel(); // what Bun does when the browser goes away
+  }
+}
+
+test("SSE: the current state on connect, though the worker finished before the page asked", async () => {
+  const name = await processing();
+  await work(name); // its news went to nobody: no one was listening yet
+  const res = await andrei(`/api/buildings/${BUILDING}/photo/events`);
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toBe("text/event-stream");
+  expect(res.headers.get("cache-control")).toBe("no-cache");
+  const all: string[] = [];
+  for await (const event of events(res)) {
+    all.push(event);
+  }
+  // one event, then the end
+  expect(all).toEqual(['data: {"photoStatus":"ready"}\nid: 1']);
+});
+
+test("SSE: processing on connect, then ready as soon as the worker says so, then the end", async () => {
+  const name = await processing();
+  const res = await andrei(`/api/buildings/${BUILDING}/photo/events`);
+  const stream = events(res);
+  expect((await stream.next()).value).toBe(
+    'data: {"photoStatus":"processing"}\nid: 1'
+  );
+  await waitersReach(1);
+  await work(name);
+  expect((await stream.next()).value).toBe(
+    'data: {"photoStatus":"ready"}\nid: 2'
+  );
+  expect((await stream.next()).done).toBe(true);
+  expect(waiters()).toBe(0);
+});
+
+test("SSE: a browser that goes away frees its wait", async () => {
+  await processing();
+  const res = await andrei(`/api/buildings/${BUILDING}/photo/events`);
+  const stream = events(res);
+  await stream.next();
+  await waitersReach(1);
+  await stream.return(undefined); // the reader cancelled: the response's body is dropped
+  await waitersReach(0);
+});
+
+test("SSE: a photo replaced while the stream waits: the new photo's processing, then its ready, never the old one's failure", async () => {
+  const first = await processing();
+  const stream = events(
+    await andrei(`/api/buildings/${BUILDING}/photo/events`)
+  );
+  expect((await stream.next()).value).toBe(
+    'data: {"photoStatus":"processing"}\nid: 1'
+  );
+  await waitersReach(1);
+  // another upload, as the route does it: the new photo in, the old one deleted
+  const second = await processing();
+  await deletePhoto(first);
+  // the worker's last try on the first photo finds nothing: "failed", and announced
+  await expect(work(first, 2)).rejects.toThrow();
+  expect((await stream.next()).value).toBe(
+    'data: {"photoStatus":"processing"}\nid: 2'
+  );
+  await work(second);
+  expect((await stream.next()).value).toBe(
+    'data: {"photoStatus":"ready"}\nid: 3'
+  );
+  expect((await stream.next()).done).toBe(true);
+  expect(waiters()).toBe(0);
+});
+
+test(
+  "SSE: Redis not answering: the status still goes out on connect",
+  async () => {
+    // the subscription never comes: Redis down, or slow
+    const stalled = spyOn(photoNews, "subscribed").mockReturnValue(
+      new Promise(() => undefined)
+    );
+    try {
+      await processing();
+      const stream = events(
+        await andrei(`/api/buildings/${BUILDING}/photo/events`)
+      );
+      expect((await stream.next()).value).toBe(
+        'data: {"photoStatus":"processing"}\nid: 1'
+      );
+      await stream.return(undefined);
+      await waitersReach(0);
+    } finally {
+      stalled.mockRestore();
+    }
+  },
+  { timeout: 10_000 } // the stream gives the subscription 2 s first
+);
+
+test("SSE: the worker's news lost: the next heartbeat reads ready, and the stream ends", async () => {
+  const name = await processing();
+  const stream = events(
+    await andrei(`/api/buildings/${BUILDING}/photo/events`)
+  );
+  expect((await stream.next()).value).toBe(
+    'data: {"photoStatus":"processing"}\nid: 1'
+  );
+  await waitersReach(1);
+  await processPhoto(name); // ready, and nobody announces it
+  expect((await stream.next()).value).toBe(
+    'data: {"photoStatus":"ready"}\nid: 2'
+  );
+  expect((await stream.next()).done).toBe(true);
+  expect(waiters()).toBe(0);
+});
+
+test("SSE: 404 for a building that does not exist", async () => {
+  const res = await andrei(
+    "/api/buildings/00000000-0000-4000-8000-000000000000/photo/events"
+  );
+  expect(res.status).toBe(404);
 });
