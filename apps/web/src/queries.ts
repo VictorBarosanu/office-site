@@ -12,6 +12,8 @@ import type {
 import { API, apiError, getJson } from "./api";
 import { authClient } from "./auth-client";
 
+export type PhotoStatus = "none" | "processing" | "ready" | "failed";
+
 // one page of a list: the page is part of the key, so each page has its own cache entry
 // with a q, the full-text search instead: the best matches first, a page at a time
 export const buildingsQuery = (offset = 0, limit = 10, q = "") =>
@@ -38,11 +40,20 @@ export const buildingQuery = (id: string) =>
       if (!res.ok) {
         throw await apiError(res, `GET /api/buildings/${id}`);
       }
-      return (await res.json()) as Building & {
-        photoStatus: "none" | "processing" | "ready" | "failed";
-      };
+      return (await res.json()) as Building & { photoStatus: PhotoStatus };
     },
     queryKey: ["buildings", id],
+  });
+
+// only the photo's status; ["buildings", id, "photo-status"] sits under ["buildings", id]:
+// invalidating the building after an upload asks for it again too
+export const photoStatusQuery = (id: string) =>
+  queryOptions({
+    queryFn: () =>
+      getJson<{ photoStatus: PhotoStatus }>(
+        `/api/buildings/${id}/photo/status`
+      ),
+    queryKey: ["buildings", id, "photo-status"],
   });
 
 export const entrancesQuery = (offset = 0, limit = 10) =>

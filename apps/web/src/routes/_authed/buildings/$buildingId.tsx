@@ -11,7 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { API, apiError } from "../../../api";
-import { buildingQuery } from "../../../queries";
+import { buildingQuery, photoStatusQuery } from "../../../queries";
 
 // what the page says when there is no photo to show; only "processing" asks again
 const NO_PHOTO = {
@@ -39,9 +39,13 @@ export const Route = createFileRoute("/_authed/buildings/$buildingId")({
 
 function BuildingPage() {
   const { buildingId } = Route.useParams();
-  const { data: building, dataUpdatedAt } = useSuspenseQuery({
-    ...buildingQuery(buildingId),
-    // while the worker strips the photo: ask again every 2 s, until it is ready
+  const { data: building } = useSuspenseQuery(buildingQuery(buildingId));
+  // short polling: while the worker strips the photo, ask its status again every 2 s
+  const {
+    data: { photoStatus },
+    dataUpdatedAt,
+  } = useSuspenseQuery({
+    ...photoStatusQuery(buildingId),
     refetchInterval: (query) =>
       query.state.data?.photoStatus === "processing" ? 2000 : false,
   });
@@ -58,7 +62,7 @@ function BuildingPage() {
           <p className="text-muted-foreground">
             {building.comment ?? "No comment"}
           </p>
-          {building.photoStatus === "ready" ? (
+          {photoStatus === "ready" ? (
             // the API's own route, with the session cookie (same site); ?v= skips the
             // browser's cached copy after a new upload
             <img
@@ -69,7 +73,7 @@ function BuildingPage() {
               width={512}
             />
           ) : (
-            <p>{NO_PHOTO[building.photoStatus]}</p>
+            <p>{NO_PHOTO[photoStatus]}</p>
           )}
         </CardContent>
       </Card>

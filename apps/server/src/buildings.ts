@@ -209,6 +209,28 @@ buildingsApi.post(
   }
 );
 
+// GET /api/buildings/<id>/photo/status: only the photo's status, a few bytes, for the page to ask often
+buildingsApi.get(
+  "/:id/photo/status",
+  describeRoute({
+    responses: {
+      200: {
+        description: "{ photoStatus }: none, processing, ready or failed",
+      },
+      404: problemJson("No such building"),
+    },
+    summary: "The building's photo status",
+    tags: ["buildings"],
+  }),
+  async (c) => {
+    const name = await getPhoto(c.req.param("id"));
+    if (name === undefined) {
+      return problem(c, 404, "No such building");
+    }
+    return c.json({ photoStatus: await photoStatus(name) });
+  }
+);
+
 // GET /api/buildings/<id>/photo (?size=thumbnail for the small WebP): the processed photo, with its type; nosniff (secureHeaders)
 // keeps the browser from guessing another type. Never the file as it was sent: until the
 // worker has stripped it (step 6), a 404 that says so
